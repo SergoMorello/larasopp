@@ -1,6 +1,6 @@
 {
     "name": "larasopp/larasopp",
-    "description": "Websocket event emitter",
+    "description": "Websocket events for laravel",
 	"keywords": ["broadcast", "laravel"],
     "type": "library",
     "license": "MIT",
@@ -26,7 +26,7 @@
             ]
         }
     },
-    "minimum-stability": "dev",
+    "minimum-stability": "stable",
     "require": {
 		"textalk/websocket": "~1.5"
     }

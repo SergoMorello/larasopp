@@ -73,6 +73,7 @@ class LarasoppBroadcaster extends Broadcaster
     public function broadcast(array $channels, $event, array $payload = [])
     {
 		array_map(function($channel) use (&$event, &$payload){
+			if (empty($channel)) return;
 			$this->larasopp->trigger($channel, $event, $payload);
 		},$channels);
     }

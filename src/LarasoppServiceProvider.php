@@ -40,11 +40,14 @@ class LarasoppServiceProvider extends ServiceProvider
 			return new LarasoppBroadcaster(new Larasopp($config));
 		});
 		
-		Route::prefix('broadcasting')
+		$route = Route::prefix('broadcasting')
 			->namespace('\Larasopp')
-			->middleware(['auth:api', LarasoppMiddleware::class])
-			->post('trigger', LarasoppController::class);
-		
+			->middleware(['auth:api']);
+
+		$route->post('connect', [LarasoppController::class, 'connect']);
+			
+		$route->middleware(LarasoppMiddleware::class)->post('trigger', [LarasoppController::class, 'trigger']);
+
 		require base_path('routes/channels.php');
     }
 }
