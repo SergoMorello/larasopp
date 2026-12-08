@@ -9,6 +9,14 @@
             "Larasopp\\": "src/"
         }
     },
+    "autoload-dev": {
+        "psr-4": {
+            "Larasopp\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit"
+    },
     "authors": [
 		{
             "name": "Sergey Serov",
@@ -28,6 +36,11 @@
     },
     "minimum-stability": "stable",
     "require": {
+		"php": ">=7.4",
 		"textalk/websocket": "~1.5"
+    },
+    "require-dev": {
+        "orchestra/testbench": "^9.0|^10.0",
+        "phpunit/phpunit": "^10.5|^11.0"
     }
 }

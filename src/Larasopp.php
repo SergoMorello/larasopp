@@ -2,54 +2,82 @@
 
 namespace Larasopp;
 
+use Illuminate\Broadcasting\BroadcastException;
 use WebSocket\Client;
 
 class Larasopp {
-	private static string $driver,
-		$host,
-		$key;
-	public string $channel,
-		$event;
+	private string $host;
+	private string $key;
+	public string $channel;
+	public string $event;
 	public $message;
 
 	public function __construct(array $data) {
-		(isset($data['driver']) && empty(self::$driver)) ? self::$driver = $data['driver'] : null;
-		(isset($data['host']) && empty(self::$host)) ? self::$host = $data['host'] : null;
-		(isset($data['key']) && empty(self::$key)) ? self::$key = $data['key'] : '';
-		
+		$this->host = rtrim((string) ($data['host'] ?? ''), '/');
+		$this->key = (string) ($data['key'] ?? '');
+
 		$this->channel = $data['channel'] ?? '';
 		$this->event = $data['event'] ?? '';
 		$this->message = $data['message'] ?? '';
 	}
 
-	private function parseChannel(string $channel): array
+	/**
+	 * The channel type comes from its name, as Laravel names them: "private-…", "presence-…", anything else is public.
+	 */
+	public static function channelType(string $channel): string
 	{
-		$knownTypes = ['private', 'public', 'presence'];
-
-		$type = 'public';
-		$name = $channel;
-
-		$parts = explode('-', $channel, 2);
-
-		// Тип меняем ТОЛЬКО если есть явный префикс
-		if (count($parts) === 2 && in_array($parts[0], $knownTypes, true)) {
-			$type = $parts[0];
-			$name = $parts[1];
+		foreach (['private', 'presence'] as $type) {
+			if (strpos($channel, $type . '-') === 0) {
+				return $type;
+			}
 		}
 
-		return [$type, $name];
+		return 'public';
 	}
 
-	public function trigger(string $channel, string $event, $payload) {
-		$client = new Client(self::$host . '/key=' . self::$key);
-		list($type, $channel) = $this->parseChannel($channel);
+	/**
+	 * Sends the event to larasopp-server over a control connection.
+	 *
+	 * @param  string|null  $socket  socket id to leave out, set by toOthers()
+	 *
+	 * @throws \Illuminate\Broadcasting\BroadcastException
+	 */
+	public function trigger(string $channel, string $event, $payload, ?string $socket = null) {
+		if ($this->host === '' || $this->key === '') {
+			throw new BroadcastException('Larasopp: "host" and "key" must be set in config/broadcasting.php');
+		}
 
-		$client->send(json_encode([
-			'type' => $type,
+		$message = [
+			'type' => self::channelType($channel),
 			'channel' => $channel,
 			'event' => $event,
-			'message' => $payload
-		]));
-		$client->close();
+			'message' => $payload,
+		];
+		if ($socket) {
+			$message['socket'] = $socket;
+		}
+
+		try {
+			$this->send(json_encode($message, JSON_THROW_ON_ERROR));
+		} catch (\Throwable $e) {
+			throw new BroadcastException('Larasopp: ' . $e->getMessage(), 0, $e);
+		}
+	}
+
+	/**
+	 * Opens a control connection, sends the message and closes it.
+	 * The key goes in a header: URLs end up in proxy logs.
+	 */
+	protected function send(string $message): void
+	{
+		$client = new Client($this->host, [
+			'timeout' => 5,
+			'headers' => ['X-Larasopp-Key' => $this->key],
+		]);
+		try {
+			$client->send($message);
+		} finally {
+			$client->close();
+		}
 	}
 }

@@ -18,7 +18,9 @@ class LarasoppMiddleware
      */
     public function handle(Request $request, Closure $next, ...$guards)
     {
-		if ($request->header('Controll-Key') != config('broadcasting.connections.larasopp.key')) {
+		$key = (string) config('broadcasting.connections.larasopp.key');
+
+		if ($key === '' || ! hash_equals($key, (string) $request->header('Controll-Key'))) {
 			throw new AccessDeniedHttpException;
 		}
         return $next($request);

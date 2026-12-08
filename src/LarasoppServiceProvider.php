@@ -6,8 +6,6 @@ use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Facades\Broadcast;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Facades\Route;
-use Illuminate\Contracts\Debug\ExceptionHandler;
-use Symfony\Component\HttpKernel\Exception\HttpException;
 
 
 class LarasoppServiceProvider extends ServiceProvider
@@ -19,10 +17,7 @@ class LarasoppServiceProvider extends ServiceProvider
      */
     public function register()
     {
-
-		$this->app->resolving(ExceptionHandler::class, function ($handler) {
-
-		});
+        //
     }
 
     /**
@@ -40,14 +35,20 @@ class LarasoppServiceProvider extends ServiceProvider
 			return new LarasoppBroadcaster(new Larasopp($config));
 		});
 		
-		$route = Route::prefix('broadcasting')
-			->namespace('\Larasopp')
-			->middleware(['auth:api']);
+		if (! $this->app->routesAreCached()) {
+			Route::prefix('broadcasting')->group(function () {
+				Route::post('connect', [LarasoppController::class, 'connect'])
+					->middleware('auth:api');
 
-		$route->post('connect', [LarasoppController::class, 'connect']);
-			
-		$route->middleware(LarasoppMiddleware::class)->post('trigger', [LarasoppController::class, 'trigger']);
+				// The key first: a request without it must not reach the user lookup.
+				Route::post('trigger', [LarasoppController::class, 'trigger'])
+					->middleware([LarasoppMiddleware::class, 'auth:api']);
+			});
+		}
 
-		require base_path('routes/channels.php');
+		$channels = base_path('routes/channels.php');
+		if (file_exists($channels)) {
+			require_once $channels;
+		}
     }
 }
