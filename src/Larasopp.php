@@ -3,81 +3,97 @@
 namespace Larasopp;
 
 use Illuminate\Broadcasting\BroadcastException;
-use WebSocket\Client;
+use Larasopp\Transports\Transport;
+use Larasopp\Transports\WebSocketTransport;
 
 class Larasopp {
-	private string $host;
-	private string $key;
+	private Transport $transport;
 	public string $channel;
 	public string $event;
 	public $message;
 
-	public function __construct(array $data) {
-		$this->host = rtrim((string) ($data['host'] ?? ''), '/');
-		$this->key = (string) ($data['key'] ?? '');
+	/**
+	 * @param  \Larasopp\Transports\Transport|null  $transport  the WebSocket to "host" when null
+	 */
+	public function __construct(array $data, ?Transport $transport = null) {
+		$this->transport = $transport ?? new WebSocketTransport((string) ($data['host'] ?? ''), (string) ($data['key'] ?? ''));
 
 		$this->channel = $data['channel'] ?? '';
 		$this->event = $data['event'] ?? '';
 		$this->message = $data['message'] ?? '';
 	}
 
+	public const ACCESS = ['public', 'private', 'presence'];
+
 	/**
-	 * The channel type comes from its name, as Laravel names them: "private-…", "presence-…", anything else is public.
+	 * Splits a channel as Laravel names it into its access modifier and its name: "private-orders.5" (PrivateChannel)
+	 * is ['private', 'orders.5'], "presence-room.1" ['presence', 'room.1'], anything else is public.
+	 * larasopp-server and the clients get them apart: the prefix stays in Laravel.
+	 *
+	 * @return array{0: string, 1: string}
 	 */
-	public static function channelType(string $channel): string
+	public static function parseChannel(string $channel): array
 	{
-		foreach (['private', 'presence'] as $type) {
-			if (strpos($channel, $type . '-') === 0) {
-				return $type;
+		foreach (['private', 'presence'] as $access) {
+			if (strpos($channel, $access . '-') === 0) {
+				return [$access, substr($channel, strlen($access) + 1)];
 			}
 		}
 
-		return 'public';
+		return ['public', $channel];
 	}
 
 	/**
-	 * Sends the event to larasopp-server over a control connection.
+	 * Sends the event to larasopp-server.
 	 *
 	 * @param  string|null  $socket  socket id to leave out, set by toOthers()
 	 *
 	 * @throws \Illuminate\Broadcasting\BroadcastException
 	 */
 	public function trigger(string $channel, string $event, $payload, ?string $socket = null) {
-		if ($this->host === '' || $this->key === '') {
-			throw new BroadcastException('Larasopp: "host" and "key" must be set in config/broadcasting.php');
-		}
+		$this->triggerMany([$channel], $event, $payload, $socket);
+	}
 
-		$message = [
-			'type' => self::channelType($channel),
-			'channel' => $channel,
-			'event' => $event,
-			'message' => $payload,
-		];
-		if ($socket) {
-			$message['socket'] = $socket;
+	/**
+	 * Sends the event to every channel at once: in one request or message, except over WebSocket.
+	 *
+	 * @param  string[]  $channels
+	 * @param  string|null  $socket  socket id to leave out, set by toOthers()
+	 *
+	 * @throws \Illuminate\Broadcasting\BroadcastException
+	 */
+	public function triggerMany(array $channels, string $event, $payload, ?string $socket = null): void
+	{
+		$events = [];
+		foreach ($channels as $channel) {
+			[$access, $name] = self::parseChannel($channel);
+			$message = [
+				'access' => $access,
+				'channel' => $name,
+				'event' => $event,
+				'message' => $payload,
+			];
+			if ($socket) {
+				$message['socket'] = $socket;
+			}
+			$events[] = $message;
+		}
+		if (! $events) {
+			return;
 		}
 
 		try {
-			$this->send(json_encode($message, JSON_THROW_ON_ERROR));
+			$this->send($events);
 		} catch (\Throwable $e) {
 			throw new BroadcastException('Larasopp: ' . $e->getMessage(), 0, $e);
 		}
 	}
 
 	/**
-	 * Opens a control connection, sends the message and closes it.
-	 * The key goes in a header: URLs end up in proxy logs.
+	 * @param  array<int, array>  $events
 	 */
-	protected function send(string $message): void
+	protected function send(array $events): void
 	{
-		$client = new Client($this->host, [
-			'timeout' => 5,
-			'headers' => ['X-Larasopp-Key' => $this->key],
-		]);
-		try {
-			$client->send($message);
-		} finally {
-			$client->close();
-		}
+		$this->transport->send($events);
 	}
 }

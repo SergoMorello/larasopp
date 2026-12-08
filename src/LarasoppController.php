@@ -12,13 +12,17 @@ class LarasoppController extends Controller {
 	public function trigger(Request $request) {
 		if (!$request->has('channel', 'event')) return;
 
+		$access = (string) $request->input('access', 'public');
+		if (! in_array($access, Larasopp::ACCESS, true)) return;
+
 		$data = new LarasoppEvent([
 			'message' => $request->message,
-			'channel' => $request->channel,
-			'event' => $request->event
+			'channel' => (string) $request->channel,
+			'access' => $access,
+			'event' => (string) $request->event,
 		]);
 
-		LaravelEvent::dispatch('larasopp-' . $request->channel . '-'. $request->event, $data);
+		LaravelEvent::dispatch(LarasoppEvent::eventName($access, $data->channel, $data->event), $data);
 	}
 
 	public function connect(Request $request) {

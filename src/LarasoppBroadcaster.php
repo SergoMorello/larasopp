@@ -3,16 +3,12 @@
 namespace Larasopp;
 
 use Illuminate\Broadcasting\Broadcasters\Broadcaster;
-use Illuminate\Broadcasting\Broadcasters\UsePusherChannelConventions;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Support\Arr;
-use Illuminate\Support\Str;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 class LarasoppBroadcaster extends Broadcaster
 {
-	use UsePusherChannelConventions;
-
 	/**
 	 * Instance Larasopp
 	 *
@@ -26,19 +22,20 @@ class LarasoppBroadcaster extends Broadcaster
     }
 
 	/**
-	 * The channel name larasopp-server asks about, with its "private-" or "presence-" prefix.
+	 * The channel larasopp-server asks about: its name and, apart, its access modifier.
+	 *
+	 * @return array{0: string, 1: string}  [access, name]
 	 */
-	protected function requestedChannel($request): string
+	protected function requestedChannel($request): array
 	{
-		return (string) ($request->channel_name ?? $request->channel ?? '');
+		return [(string) $request->input('access', 'public'), (string) $request->input('channel', '')];
 	}
 
     /**
      * Authenticate the incoming request for a given channel.
      *
-     * Only "private-…" and "presence-…" channels are guarded. The prefix is dropped before matching
-     * routes/channels.php, as with Pusher and Reverb: Broadcast::channel('chat.{id}') guards
-     * "private-chat.1" and "presence-chat.1".
+     * Only private and presence channels are guarded. The name is matched against routes/channels.php as is:
+     * Broadcast::channel('chat.{id}') guards the private and the presence channel "chat.1".
      *
      * @param  \Illuminate\Http\Request  $request
      * @return mixed
@@ -47,19 +44,17 @@ class LarasoppBroadcaster extends Broadcaster
      */
     public function auth($request)
     {
-		$channelName = $this->requestedChannel($request);
+		[$access, $name] = $this->requestedChannel($request);
 
-		if ($channelName === '' || ! $this->isGuardedChannel($channelName)) {
+		if ($name === '' || ! in_array($access, ['private', 'presence'], true)) {
 			throw new AccessDeniedHttpException;
 		}
 
-		$normalized = $this->normalizeChannelName($channelName);
-
-		if (! $this->retrieveUser($request, $normalized)) {
+		if (! $this->retrieveUser($request, $name)) {
             throw new AccessDeniedHttpException;
         }
 
-        return parent::verifyUserCanAccessChannel($request, $normalized);
+        return parent::verifyUserCanAccessChannel($request, $name);
     }
 
     /**
@@ -74,13 +69,13 @@ class LarasoppBroadcaster extends Broadcaster
      */
     public function validAuthenticationResponse($request, $result)
     {
-		$channelName = $this->requestedChannel($request);
+		[$access, $name] = $this->requestedChannel($request);
 
-		if (! Str::startsWith($channelName, 'presence-')) {
+		if ($access !== 'presence') {
 			return ['success' => (bool) $result];
 		}
 
-		$user = $this->retrieveUser($request, $this->normalizeChannelName($channelName));
+		$user = $this->retrieveUser($request, $name);
 
 		if ($result instanceof Arrayable) {
 			$info = $result->toArray();
@@ -113,10 +108,8 @@ class LarasoppBroadcaster extends Broadcaster
     {
 		$socket = Arr::pull($payload, 'socket');
 
-		foreach ($channels as $channel) {
-			$channel = (string) $channel;
-			if ($channel === '') continue;
-			$this->larasopp->trigger($channel, $event, $payload, $socket);
-		}
+		$names = array_values(array_filter(array_map('strval', $channels), fn ($name) => $name !== ''));
+
+		$this->larasopp->triggerMany($names, $event, $payload, $socket);
     }
 }

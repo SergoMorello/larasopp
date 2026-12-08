@@ -6,6 +6,7 @@ use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Facades\Broadcast;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Facades\Route;
+use Larasopp\Transports\TransportFactory;
 
 
 class LarasoppServiceProvider extends ServiceProvider
@@ -32,7 +33,7 @@ class LarasoppServiceProvider extends ServiceProvider
 		]);
 
         Broadcast::extend('larasopp', function (Application $app, array $config) {
-			return new LarasoppBroadcaster(new Larasopp($config));
+			return new LarasoppBroadcaster(new Larasopp($config, TransportFactory::make($config, $app)));
 		});
 		
 		if (! $this->app->routesAreCached()) {

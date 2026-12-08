@@ -54,21 +54,44 @@ class RoutesTest extends TestCase
 	{
 		$received = null;
 		$user = null;
-		LarasoppEvent::listen('private-chat.1', 'App\Events\MessageRead', function ($event) use (&$received, &$user) {
+		LarasoppEvent::listen('chat.1', 'App\Events\MessageRead', function ($event) use (&$received, &$user) {
 			$received = $event;
 			$user = auth()->user();
-		});
+		}, 'private');
 
 		$this->actingAs($this->user(), 'api')
 			->postJson('/broadcasting/trigger', [
-				'channel' => 'private-chat.1',
+				'channel' => 'chat.1',
+				'access' => 'private',
 				'event' => 'App\Events\MessageRead',
 				'message' => ['id' => 3],
 			], ['Controll-Key' => 'secret-key'])
 			->assertOk();
 
 		$this->assertInstanceOf(LarasoppEvent::class, $received);
+		$this->assertSame('private', $received->access);
 		$this->assertSame(['id' => 3], $received->message);
 		$this->assertSame(7, $user->id);
+	}
+
+	public function test_listeners_get_only_their_access_and_wildcards_work(): void
+	{
+		$public = [];
+		$private = [];
+		LarasoppEvent::listen('chat.1', '*', function ($event) use (&$public) {
+			$public[] = $event->event;
+		});
+		LarasoppEvent::listen('chat.1', '*', function ($event) use (&$private) {
+			$private[] = $event->event;
+		}, 'private');
+
+		foreach ([['public', 'One'], ['private', 'Two'], ['secret', 'Three']] as [$access, $event]) {
+			$this->actingAs($this->user(), 'api')
+				->postJson('/broadcasting/trigger', ['channel' => 'chat.1', 'access' => $access, 'event' => $event, 'message' => 1], ['Controll-Key' => 'secret-key'])
+				->assertOk();
+		}
+
+		$this->assertSame(['One'], $public);
+		$this->assertSame(['Two'], $private);
 	}
 }

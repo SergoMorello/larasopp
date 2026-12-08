@@ -7,23 +7,23 @@ use Larasopp\Larasopp;
 
 class LarasoppTest extends TestCase
 {
-	public function test_channel_type_comes_from_the_name_prefix(): void
+	public function test_the_access_is_taken_from_laravels_channel_prefix(): void
 	{
-		$this->assertSame('private', Larasopp::channelType('private-orders.5'));
-		$this->assertSame('presence', Larasopp::channelType('presence-room.1'));
-		$this->assertSame('public', Larasopp::channelType('news'));
-		$this->assertSame('public', Larasopp::channelType('privately-named'));
+		$this->assertSame(['private', 'orders.5'], Larasopp::parseChannel('private-orders.5'));
+		$this->assertSame(['presence', 'room.1'], Larasopp::parseChannel('presence-room.1'));
+		$this->assertSame(['public', 'news'], Larasopp::parseChannel('news'));
+		$this->assertSame(['public', 'privately-named'], Larasopp::parseChannel('privately-named'));
 	}
 
-	public function test_the_full_channel_name_is_sent(): void
+	public function test_the_name_and_its_access_are_sent_apart(): void
 	{
 		$larasopp = new FakeLarasopp(['host' => 'ws://server', 'key' => 'k']);
 
 		$larasopp->trigger('private-orders.5', 'OrderShipped', ['id' => 5], 'socket-1');
 
 		$this->assertSame([[
-			'type' => 'private',
-			'channel' => 'private-orders.5',
+			'access' => 'private',
+			'channel' => 'orders.5',
 			'event' => 'OrderShipped',
 			'message' => ['id' => 5],
 			'socket' => 'socket-1',
@@ -43,7 +43,7 @@ class LarasoppTest extends TestCase
 	{
 		$this->expectException(BroadcastException::class);
 
-		(new FakeLarasopp(['host' => 'ws://server']))->trigger('news', 'Posted', []);
+		(new Larasopp(['host' => 'ws://server']))->trigger('news', 'Posted', []);
 	}
 
 	public function test_connection_errors_become_broadcast_exceptions(): void

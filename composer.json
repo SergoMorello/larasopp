@@ -39,6 +39,9 @@
 		"php": ">=7.4",
 		"textalk/websocket": "~1.5"
     },
+    "suggest": {
+        "predis/predis": "For the redis transport, when the phpredis extension is not installed"
+    },
     "require-dev": {
         "orchestra/testbench": "^9.0|^10.0",
         "phpunit/phpunit": "^10.5|^11.0"

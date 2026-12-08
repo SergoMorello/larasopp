@@ -4,7 +4,7 @@ namespace Larasopp\Tests;
 
 use Larasopp\Larasopp;
 
-/** Records what would go to larasopp-server instead of opening a socket. */
+/** Records what would go to larasopp-server instead of sending it. */
 class FakeLarasopp extends Larasopp
 {
 	/** @var array<int, array> */
@@ -12,11 +12,11 @@ class FakeLarasopp extends Larasopp
 
 	public ?\Throwable $failWith = null;
 
-	protected function send(string $message): void
+	protected function send(array $events): void
 	{
 		if ($this->failWith) {
 			throw $this->failWith;
 		}
-		$this->sent[] = json_decode($message, true);
+		array_push($this->sent, ...$events);
 	}
 }

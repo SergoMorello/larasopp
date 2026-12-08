@@ -24,8 +24,19 @@ composer require larasopp/larasopp
 
 	'larasopp' => [
 		'driver' => 'larasopp',
+		'transport' => env('LARASOPP_TRANSPORT', 'ws'), // ws | http | socket | redis
 		'host' => env('LARASOPP_HOST', 'ws://127.0.0.1:3001'),
 		'key' => env('LARASOPP_KEY'),
+		'timeout' => 5,
+		// transport "socket"
+		'socket' => env('LARASOPP_SOCKET', 'unix:///run/larasopp/larasopp.sock'),
+		// transport "redis"
+		'redis' => [
+			'connection' => env('LARASOPP_REDIS_CONNECTION', 'default'),
+			'channel' => env('LARASOPP_REDIS_CHANNEL', 'larasopp'),
+			'mode' => env('LARASOPP_REDIS_MODE', 'pubsub'), // pubsub | stream
+			'max_length' => 10000, // stream: entries kept, about
+		],
 	],
 ...
 ```
@@ -33,18 +44,75 @@ composer require larasopp/larasopp
 `key` must match `"key"` in `larasopp-server.json` and must not be empty. Laravel sends it to the server in the
 `X-Larasopp-Key` header, never in the URL; the server sends it back in `Controll-Key` when it calls `/broadcasting/*`.
 
-### Channels
+### Transports
 
-The type of a channel comes from its name, as with Pusher and Reverb:
+How Laravel hands events to larasopp-server. Every transport but `ws` sends all the channels of a broadcast at once.
 
-```php
-new Channel('news');                 // public: "news"
-new PrivateChannel('orders.5');      // "private-orders.5": subscribers authorized by routes/channels.php
-new PresenceChannel('room.1');       // "presence-room.1": authorized, with a members list
+| `transport` | How | Use it when | Server side (`larasopp-server.json`) |
+|---|---|---|---|
+| `ws` (default) | a WebSocket to `host`, opened and closed per broadcast | few events; works with every larasopp-server 2.x | nothing |
+| `http` | `POST {host}/events` (`ws://` → `http://`, `wss://` → `https://`), the server answers once it took the events | no Redis, Laravel and the server on different machines | nothing: same port as the sockets |
+| `socket` | one JSON line to a Unix socket or TCP port, the connection kept open between requests by PHP-FPM | Laravel and the server on the same machine: the fastest | `"socket"` |
+| `redis` | `PUBLISH` (or `XADD`) on a connection kept open | Redis already there; several larasopp-server instances behind a load balancer: each one gets every event | `"redis"` |
+
+Every transport throws a `BroadcastException` when the event could not be handed over, except `redis`, which knows
+only that Redis took it.
+
+#### http
+
+```conf
+LARASOPP_TRANSPORT=http
+LARASOPP_HOST=ws://127.0.0.1:3001
 ```
 
-The client subscribes with the same name: `subscribe('private-orders.5')`. In `routes/channels.php` the
-prefix is dropped, so one rule guards both private and presence channels:
+The key goes in the `X-Larasopp-Key` header. Behind a proxy, `POST /events` must reach larasopp-server as the
+WebSocket upgrades do.
+
+#### socket
+
+```conf
+LARASOPP_TRANSPORT=socket
+LARASOPP_SOCKET=unix:///run/larasopp/larasopp.sock   # or tcp://127.0.0.1:3002
+```
+
+PHP keeps the connection (`STREAM_CLIENT_PERSISTENT`), one per PHP-FPM worker, and sends again once on a new one
+when larasopp-server was restarted meanwhile. The user PHP-FPM runs as must be able to write to the socket file:
+set `"mode"` on the server side. Every line carries the key: a TCP port needs no other protection than the key.
+
+#### redis
+
+```conf
+LARASOPP_TRANSPORT=redis
+LARASOPP_REDIS_CONNECTION=default
+LARASOPP_REDIS_CHANNEL=larasopp
+LARASOPP_REDIS_MODE=pubsub   # or stream
+```
+
+- `pubsub`: `PUBLISH`. Events published while larasopp-server is disconnected from Redis are lost.
+- `stream`: `XADD` to a stream trimmed to about `max_length` entries. When larasopp-server loses its connection to
+  Redis it catches up on what was added meanwhile once it is back.
+
+Needs Laravel's Redis (phpredis or `predis/predis`). The connection's prefix (`database.redis.options.prefix`, by
+default `<app name>_database_`) is put before the channel or stream name: with the default prefix larasopp-server
+must listen to `laravel_database_larasopp`. Messages on Redis carry no key, so keep Redis on a private network.
+
+With every transport `key` is still needed: the server sends it back on `/broadcasting/*`. Only the events Laravel
+broadcasts take the transport; larasopp-server still asks Laravel over HTTP who a token belongs to and who may join
+a channel.
+
+### Channels
+
+A channel has a name and, apart, an access modifier: `public`, `private` or `presence`. In Laravel you choose it
+with the class, as usual; larasopp-server and the clients get the name and the access modifier as two fields:
+
+```php
+new Channel('news');                 // "news", public: anyone with a valid token
+new PrivateChannel('orders.5');      // "orders.5", private: users allowed by routes/channels.php
+new PresenceChannel('room.1');       // "room.1", presence: allowed, with a members list
+```
+
+The client subscribes with the name and the access modifier: `subscribe('orders.5', 'private')`.
+`routes/channels.php` matches the name, so one rule guards both the private and the presence channel of a name:
 
 ```php
 Broadcast::channel('orders.{id}', fn ($user, $id) => $user->id === Order::find($id)?->user_id);
@@ -56,7 +124,8 @@ Broadcast::channel('room.{id}', fn ($user, $id) => $user->canJoinRoom($id)
     : false);
 ```
 
-Use one type per name: `new Channel('orders.5')` and `new PrivateChannel('orders.5')` are two different channels.
+The same name with two access modifiers is two channels: `new Channel('orders.5')` never reaches the subscribers of
+`subscribe('orders.5', 'private')`, nor the other way round.
 The server checks the access when subscribing and again every few minutes, so a revoked access is applied
 without waiting for the user to reconnect.
 
@@ -77,15 +146,17 @@ class EventServiceProvider extends ServiceProvider
      */
     public function boot()
     {
- 		// Events a client sends with trigger(); the channel name keeps its prefix
-		LarasoppEvent::listen('private-chat.1', 'App\\Events\\MessageRead', function (LarasoppEvent $event) {
+ 		// Events a client sends with trigger(): the channel name, the event, the callback and the access modifier
+		// of the channel ("public" when left out)
+		LarasoppEvent::listen('chat.1', 'App\\Events\\MessageRead', function (LarasoppEvent $event) {
 			// $event->message
 			// auth()->user() is the user of the socket
-		});
+		}, 'private');
 
 		// OR
 		LarasoppEvent::listen('chat', '*', function (LarasoppEvent $event) {
 			// $event->event
+			// $event->access
 			// $event->message
 		});
 	}
@@ -108,6 +179,15 @@ BROADCAST_CONNECTION=larasopp
 LARASOPP_HOST=ws://127.0.0.1:3001
 LARASOPP_KEY=a-long-random-string
 ```
+
+### Upgrading from 2.x
+
+The access modifier of a channel is given apart from its name. All three packages must be updated together:
+3.x does not understand the names with a prefix of 2.x.
+
+- Clients subscribe with `subscribe('orders.5', 'private')` instead of `subscribe('private-orders.5')`.
+- `LarasoppEvent::listen('private-chat.1', ...)` becomes `LarasoppEvent::listen('chat.1', ..., 'private')`.
+- Nothing changes in the code that broadcasts (`new PrivateChannel('orders.5')`) nor in `routes/channels.php`.
 
 ### Upgrading from 1.x
 
